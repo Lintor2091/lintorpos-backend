@@ -26,30 +26,35 @@ app.get('/ping', (req, res) => {
 // -----------------------------------------------------------------------------
 // 1. ROUTE : Générer le lien d'onboarding Stripe Connect (POST)
 // -----------------------------------------------------------------------------
+// -----------------------------------------------------------------------------
+// 1. ROUTE : Générer le lien d'onboarding Stripe Connect (POST)
+// -----------------------------------------------------------------------------
 app.post('/v1/stripe/onboarding-link', async (req, res) => {
   try {
-    const { merchantId } = req.query; // Ex: LTR-2026-EBB4F
+    const { merchantId, stripeAccountId: clientAccountId } = req.query;
 
     if (!merchantId) {
       return res.status(400).json({ error: 'merchantId est requis' });
     }
 
-    let stripeAccountId = merchantsDB[merchantId]?.stripeAccountId;
+    // Priorité absolue à l'ID permanent stocké dans la base SQLite de LintorPos
+    let stripeAccountId = clientAccountId || merchantsDB[merchantId]?.stripeAccountId;
 
-    // A. Si le marchand n'a pas encore d'ID Stripe, on en crée un nouveau
+    // A. Création UNIQUEMENT si le marchand n'a jamais eu de compte
     if (!stripeAccountId) {
       const account = await stripe.accounts.create({
         type: 'standard',
         metadata: { merchantId: merchantId }
       });
       stripeAccountId = account.id;
-
-      merchantsDB[merchantId] = {
-        stripeAccountId: stripeAccountId,
-        details_submitted: false,
-        charges_enabled: false
-      };
     }
+
+    // Synchronisation du cache mémoire du serveur
+    merchantsDB[merchantId] = {
+      stripeAccountId: stripeAccountId,
+      details_submitted: merchantsDB[merchantId]?.details_submitted || false,
+      charges_enabled: merchantsDB[merchantId]?.charges_enabled || false
+    };
 
     // B. Créer le lien d'inscription unique (AccountLink)
     const accountLink = await stripe.accountLinks.create({
@@ -70,7 +75,6 @@ app.post('/v1/stripe/onboarding-link', async (req, res) => {
     return res.status(500).json({ error: error.raw ? error.raw.message : error.message });
   }
 });
-
 // -----------------------------------------------------------------------------
 // 2. ROUTE : Page HTML de confirmation de l'onboarding (GET)
 // -----------------------------------------------------------------------------
@@ -102,17 +106,20 @@ app.get('/success', (req, res) => {
 // -----------------------------------------------------------------------------
 // 3. ROUTE : Vérifier le statut du compte (GET - Utilisé par JavaFX Polling)
 // -----------------------------------------------------------------------------
+// -----------------------------------------------------------------------------
+// 3. ROUTE : Vérifier le statut du compte (GET - Utilisé par JavaFX Polling)
+// -----------------------------------------------------------------------------
 app.get('/v1/stripe/account-status', async (req, res) => {
   try {
-    const { merchantId } = req.query;
+    const { merchantId, stripeAccountId: clientAccountId } = req.query;
 
     if (!merchantId) {
       return res.status(400).json({ error: 'Le paramètre merchantId est requis.' });
     }
 
-    const merchant = merchantsDB[merchantId];
+    const stripeAccountId = clientAccountId || merchantsDB[merchantId]?.stripeAccountId;
 
-    if (!merchant || !merchant.stripeAccountId) {
+    if (!stripeAccountId) {
       return res.json({
         stripe_account_id: null,
         details_submitted: false,
@@ -120,10 +127,14 @@ app.get('/v1/stripe/account-status', async (req, res) => {
       });
     }
 
-    const account = await stripe.accounts.retrieve(merchant.stripeAccountId);
+    const account = await stripe.accounts.retrieve(stripeAccountId);
 
-    merchant.details_submitted = account.details_submitted;
-    merchant.charges_enabled = account.charges_enabled;
+    // Reconstitution du cache mémoire si Render avait redémarré
+    merchantsDB[merchantId] = {
+      stripeAccountId: account.id,
+      details_submitted: account.details_submitted,
+      charges_enabled: account.charges_enabled
+    };
 
     return res.json({
       stripe_account_id: account.id,
@@ -136,7 +147,6 @@ app.get('/v1/stripe/account-status', async (req, res) => {
     return res.status(500).json({ error: error.raw ? error.raw.message : error.message });
   }
 });
-
 // -----------------------------------------------------------------------------
 // 4. ROUTE : Récupérer les lecteurs actifs sur un emplacement (GET)
 // -----------------------------------------------------------------------------
