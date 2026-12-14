@@ -657,6 +657,66 @@ app.get('/v1/stripe/terminal/refund-status', async (req, res) => {
     return res.status(500).json({ error: error.raw ? error.raw.message : error.message });
   }
 });
+// =========================================================================
+// 11. RÉCUPÉRER LE TARIF DE LICENCE DEPUIS LE CATALOGUE STRIPE
+// =========================================================================
+app.get('/v1/licence/price', async (req, res) => {
+    try {
+        const priceId = process.env.LINTORPOS_LICENCE_PRICE_ID;
+        if (!priceId) {
+            return res.status(500).json({ error: 'LINTORPOS_LICENCE_PRICE_ID non configuré sur Render' });
+        }
+
+        const price = await stripe.prices.retrieve(priceId);
+
+        res.json({
+            priceId: price.id,
+            amount: price.unit_amount / 100, // Ex: 300.00
+            currency: price.currency.toUpperCase() // "CAD"
+        });
+    } catch (error) {
+        console.error('[Route 11 - Stripe Price] Erreur :', error.message);
+        res.status(500).json({ error: 'Impossible de récupérer le tarif depuis Stripe' });
+    }
+});
+
+// =========================================================================
+// 12. CRÉER UNE SESSION STRIPE CHECKOUT POUR LE RENOUVELLEMENT DE LICENCE
+// =========================================================================
+app.post('/v1/licence/create-checkout-session', async (req, res) => {
+    try {
+        const { storeCode } = req.body;
+        const priceId = process.env.LINTORPOS_LICENCE_PRICE_ID;
+
+        if (!storeCode) {
+            return res.status(400).json({ error: 'storeCode requis' });
+        }
+        if (!priceId) {
+            return res.status(500).json({ error: 'LINTORPOS_LICENCE_PRICE_ID non configuré sur Render' });
+        }
+
+        const session = await stripe.checkout.sessions.create({
+            payment_method_types: ['card'],
+            mode: 'payment',
+            line_items: [
+                {
+                    price: priceId,
+                    quantity: 1,
+                },
+            ],
+            metadata: {
+                store_code: storeCode
+            },
+            success_url: `https://lintorpos.com/success?store=${encodeURIComponent(storeCode)}`,
+            cancel_url: `https://lintorpos.com/cancel`
+        });
+
+        res.json({ url: session.url });
+    } catch (error) {
+        console.error('[Route 12 - Stripe Checkout] Erreur :', error.message);
+        res.status(500).json({ error: error.message });
+    }
+});
 // -----------------------------------------------------------------------------
 // DÉMARRAGE DU SERVEUR
 // -----------------------------------------------------------------------------
