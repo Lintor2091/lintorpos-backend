@@ -679,7 +679,6 @@ app.get('/v1/licence/price', async (req, res) => {
         res.status(500).json({ error: 'Impossible de récupérer le tarif depuis Stripe' });
     }
 });
-
 // =========================================================================
 // 12. CRÉER UNE SESSION STRIPE CHECKOUT POUR LE RENOUVELLEMENT DE LICENCE
 // =========================================================================
@@ -707,8 +706,8 @@ app.post('/v1/licence/create-checkout-session', async (req, res) => {
             metadata: {
                 store_code: storeCode
             },
-            success_url: `https://lintorpos.com/success?store=${encodeURIComponent(storeCode)}`,
-            cancel_url: `https://lintorpos.com/cancel`
+            success_url: `https://api.lintorpos.com/v1/licence/success?session_id={CHECKOUT_SESSION_ID}`,
+            cancel_url: `https://lintorpos.com`
         });
 
         res.json({ url: session.url });
@@ -717,6 +716,7 @@ app.post('/v1/licence/create-checkout-session', async (req, res) => {
         res.status(500).json({ error: error.message });
     }
 });
+
 // =========================================================================
 // 13. CRÉER UNE SESSION STRIPE CHECKOUT POUR LE RENOUVELLEMENT DE LICENCE
 // =========================================================================
