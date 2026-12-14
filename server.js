@@ -717,6 +717,48 @@ app.post('/v1/licence/create-checkout-session', async (req, res) => {
         res.status(500).json({ error: error.message });
     }
 });
+// =========================================================================
+// 13. CRÉER UNE SESSION STRIPE CHECKOUT POUR LE RENOUVELLEMENT DE LICENCE
+// =========================================================================
+const crypto = require('crypto');
+
+// 13. PAGE DE CONFIRMATION ET AFFICHAGE DE LA CLÉ D'ACTIVATION
+app.get('/v1/licence/success', async (req, res) => {
+    try {
+        const sessionId = req.query.session_id;
+        if (!sessionId) return res.status(400).send('Session manquante.');
+
+        const session = await stripe.checkout.sessions.retrieve(sessionId);
+        if (session.payment_status !== 'paid') {
+            return res.status(403).send('Paiement non confirmé.');
+        }
+
+        const storeCode = session.metadata.store_code;
+        const nextYear = new Date();
+        nextYear.setFullYear(nextYear.getFullYear() + 1);
+        const expiryDate = nextYear.toISOString().split('T')[0]; // Format YYYY-MM-DD
+
+        // Génération de la signature HMAC-SHA256 (à aligner avec le format exact attendu par LintorPos)
+        const payload = `${storeCode}:${expiryDate}`;
+        const hmac = crypto
+            .createHmac('sha256', process.env.LINTOR_LICENCE_HMAC_SECRET)
+            .update(payload)
+            .digest('hex')
+            .toUpperCase();
+
+        res.send(`
+            <html><body style="font-family:sans-serif;text-align:center;padding:50px;">
+                <h2 style="color:#16a34a;">Paiement confirmé pour ${storeCode}</h2>
+                <p>Nouvelle date d'expiration : <strong>${expiryDate}</strong></p>
+                <p>Copiez votre clé d'activation et collez-la dans LintorPos :</p>
+                <textarea rows="3" cols="60" readonly onclick="this.select()">${hmac}</textarea>
+            </body></html>
+        `);
+    } catch (err) {
+        console.error('[Route 13] Erreur :', err.message);
+        res.status(500).send('Erreur lors de la génération de la clé.');
+    }
+});
 // -----------------------------------------------------------------------------
 // DÉMARRAGE DU SERVEUR
 // -----------------------------------------------------------------------------
