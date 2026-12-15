@@ -718,33 +718,38 @@ app.post('/v1/licence/create-checkout-session', async (req, res) => {
 });
 
 // =========================================================================
-// 13. CRÉER UNE SESSION STRIPE CHECKOUT POUR LE RENOUVELLEMENT DE LICENCE
+// 13. PAGE DE CONFIRMATION ET AFFICHAGE DE LA CLÉ D'ACTIVATION
 // =========================================================================
 const crypto = require('crypto');
 
-// 13. PAGE DE CONFIRMATION ET AFFICHAGE DE LA CLÉ D'ACTIVATION
 app.get('/v1/licence/success', async (req, res) => {
     try {
         const sessionId = req.query.session_id;
         if (!sessionId) return res.status(400).send('Session manquante.');
+
+        if (!process.env.LINTOR_LICENCE_HMAC_SECRET) {
+            throw new Error('Variable LINTOR_LICENCE_HMAC_SECRET manquante dans Render.');
+        }
 
         const session = await stripe.checkout.sessions.retrieve(sessionId);
         if (session.payment_status !== 'paid') {
             return res.status(403).send('Paiement non confirmé.');
         }
 
-        const storeCode = session.metadata.store_code;
+        const storeCode = (session.metadata?.store_code || '').trim();
+        if (!storeCode) {
+            return res.status(400).send('Code magasin introuvable dans la session Stripe.');
+        }
+
         const nextYear = new Date();
         nextYear.setFullYear(nextYear.getFullYear() + 1);
         const expiryDate = nextYear.toISOString().split('T')[0]; // Format YYYY-MM-DD
 
-        // Génération de la signature HMAC-SHA256 (à aligner avec le format exact attendu par LintorPos)
-        const payload = `${storeCode}:${expiryDate}`;
+        // Génération de la signature HMAC-SHA256 identique à genererHmac(storeCode) en Java
         const hmac = crypto
             .createHmac('sha256', process.env.LINTOR_LICENCE_HMAC_SECRET)
-            .update(payload)
-            .digest('hex')
-            .toUpperCase();
+            .update(storeCode)
+            .digest('base64url');
 
         res.send(`
             <html><body style="font-family:sans-serif;text-align:center;padding:50px;">
