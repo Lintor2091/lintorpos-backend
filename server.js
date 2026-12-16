@@ -329,11 +329,12 @@ app.post('/v1/stripe/terminal/register-reader', async (req, res) => {
     return res.status(500).json({ error: error.raw ? error.raw.message : error.message });
   }
 });
-
 // -----------------------------------------------------------------------------
 // 6. ROUTE : Webhook Stripe (POST)
 // -----------------------------------------------------------------------------
-app.post('/v1/stripe/webhook', express.raw({ type: 'application/json' }), (req, res) => {
+const nodemailer = require('nodemailer');
+
+app.post('/v1/stripe/webhook', express.raw({ type: 'application/json' }), async (req, res) => {
   const sig = req.headers['stripe-signature'];
   let event;
 
@@ -344,6 +345,7 @@ app.post('/v1/stripe/webhook', express.raw({ type: 'application/json' }), (req, 
     return res.status(400).send(`Webhook Error: ${err.message}`);
   }
 
+  // 1. Mise à jour des comptes marchands Stripe Connect
   if (event.type === 'account.updated') {
     const account = event.data.object;
     const merchantId = account.metadata?.merchantId;
@@ -357,6 +359,72 @@ app.post('/v1/stripe/webhook', express.raw({ type: 'application/json' }), (req, 
       console.log(
         `[WEBHOOK] Compte marchand ${merchantId} (${account.id}) mis à jour. Charges actives : ${account.charges_enabled}`
       );
+    }
+  }
+
+  // 2. Paiement de renouvellement de licence complété -> Génération clé + Envoi courriel
+  if (event.type === 'checkout.session.completed') {
+    const session = event.data.object;
+    const storeCode = (session.metadata?.store_code || '').trim();
+    const customerEmail = session.customer_details?.email || session.customer_email;
+
+    if (!storeCode || !process.env.LINTOR_LICENCE_HMAC_SECRET) {
+      console.error('[WEBHOOK] store_code ou LINTOR_LICENCE_HMAC_SECRET manquant.');
+      return res.json({ received: true });
+    }
+
+    try {
+      // Calcul date d'expiration (+1 an) et signature HMAC-SHA256 identique à la Route 13
+      const nextYear = new Date();
+      nextYear.setFullYear(nextYear.getFullYear() + 1);
+      const expiryDate = nextYear.toISOString().split('T')[0];
+
+      const payload = `${storeCode}:${expiryDate}`;
+      const signature = crypto
+        .createHmac('sha256', process.env.LINTOR_LICENCE_HMAC_SECRET)
+        .update(payload)
+        .digest('base64url');
+
+      const cleActivation = `${expiryDate}.${signature}`;
+      console.log(`[WEBHOOK] Clé générée pour ${storeCode} (expire le ${expiryDate}) : ${cleActivation}`);
+
+      // Envoi du courriel au commerçant via Nodemailer
+      if (customerEmail && process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
+        const transporter = nodemailer.createTransport({
+          host: process.env.SMTP_HOST,
+          port: Number(process.env.SMTP_PORT) || 465,
+          secure: (Number(process.env.SMTP_PORT) || 465) === 465,
+          auth: {
+            user: process.env.SMTP_USER,
+            pass: process.env.SMTP_PASS
+          }
+        });
+
+        await transporter.sendMail({
+          from: `"LintorPos" <${process.env.SMTP_USER}>`,
+          to: customerEmail,
+          subject: `Votre clé d'activation annuelle LintorPos (${storeCode})`,
+          html: `
+            <div style="font-family:sans-serif;max-width:600px;margin:auto;padding:24px;border:1px solid #e5e7eb;border-radius:8px;">
+              <h2 style="color:#16a34a;">Renouvellement de licence confirmé</h2>
+              <p>Bonjour,</p>
+              <p>Votre paiement pour le magasin <strong>${storeCode}</strong> a bien été confirmé.</p>
+              <p>Nouvelle date d'expiration : <strong>${expiryDate}</strong></p>
+              <p>Copiez la clé d'activation ci-dessous et collez-la dans votre logiciel <strong>LintorPos</strong> :</p>
+              <div style="background:#f3f4f6;padding:14px;border-radius:6px;font-family:monospace;font-size:15px;word-break:break-all;margin:16px 0;">
+                <strong>${cleActivation}</strong>
+              </div>
+              <p style="color:#6b7280;font-size:13px;">Conservez ce courriel dans vos archives. Le code de votre magasin reste inchangé (${storeCode}).</p>
+            </div>
+          `
+        });
+
+        console.log(`[WEBHOOK] Courriel d'activation envoyé avec succès à ${customerEmail}`);
+      } else {
+        console.warn('[WEBHOOK] Courriel non envoyé : adresse client ou variables SMTP manquantes dans Render.');
+      }
+    } catch (mailErr) {
+      console.error('[WEBHOOK] Erreur lors de l’envoi du courriel :', mailErr.message);
     }
   }
 
