@@ -716,7 +716,6 @@ app.post('/v1/licence/create-checkout-session', async (req, res) => {
         res.status(500).json({ error: error.message });
     }
 });
-
 // =========================================================================
 // 13. PAGE DE CONFIRMATION ET AFFICHAGE DE LA CLÉ D'ACTIVATION
 // =========================================================================
@@ -736,27 +735,33 @@ app.get('/v1/licence/success', async (req, res) => {
             return res.status(403).send('Paiement non confirmé.');
         }
 
+        // Le code magasin reste inchangé (ex. LTR-2026-7024B)
         const storeCode = (session.metadata?.store_code || '').trim();
         if (!storeCode) {
             return res.status(400).send('Code magasin introuvable dans la session Stripe.');
         }
 
+        // Calcul de la nouvelle date d'expiration (+1 an au format YYYY-MM-DD)
         const nextYear = new Date();
         nextYear.setFullYear(nextYear.getFullYear() + 1);
-        const expiryDate = nextYear.toISOString().split('T')[0]; // Format YYYY-MM-DD
+        const expiryDate = nextYear.toISOString().split('T')[0];
 
-        // Génération de la signature HMAC-SHA256 identique à genererHmac(storeCode) en Java
-        const hmac = crypto
+        // Signature HMAC-SHA256 de "LTR-2026-7024B:YYYY-MM-DD" identique à genererHmac(...) en Java
+        const payload = `${storeCode}:${expiryDate}`;
+        const signature = crypto
             .createHmac('sha256', process.env.LINTOR_LICENCE_HMAC_SECRET)
-            .update(storeCode)
+            .update(payload)
             .digest('base64url');
+
+        // Clé d'activation finale au format YYYY-MM-DD.SIGNATURE_HMAC
+        const cleActivation = `${expiryDate}.${signature}`;
 
         res.send(`
             <html><body style="font-family:sans-serif;text-align:center;padding:50px;">
                 <h2 style="color:#16a34a;">Paiement confirmé pour ${storeCode}</h2>
                 <p>Nouvelle date d'expiration : <strong>${expiryDate}</strong></p>
                 <p>Copiez votre clé d'activation et collez-la dans LintorPos :</p>
-                <textarea rows="3" cols="60" readonly onclick="this.select()">${hmac}</textarea>
+                <textarea rows="3" cols="60" readonly onclick="this.select()">${cleActivation}</textarea>
             </body></html>
         `);
     } catch (err) {
