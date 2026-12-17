@@ -330,10 +330,23 @@ app.post('/v1/stripe/terminal/register-reader', async (req, res) => {
   }
 });
 // -----------------------------------------------------------------------------
-// 6. ROUTE : Webhook Stripe (POST)
+// CONFIGURATION GLOBALE : Nodemailer (partagée entre Route 6 et Route 14)
 // -----------------------------------------------------------------------------
 const nodemailer = require('nodemailer');
 
+const transporter = nodemailer.createTransport({
+  host: process.env.SMTP_HOST,
+  port: Number(process.env.SMTP_PORT) || 465,
+  secure: (Number(process.env.SMTP_PORT) || 465) === 465,
+  auth: {
+    user: process.env.SMTP_USER,
+    pass: process.env.SMTP_PASS
+  }
+});
+
+// -----------------------------------------------------------------------------
+// 6. ROUTE : Webhook Stripe (POST)
+// -----------------------------------------------------------------------------
 app.post('/v1/stripe/webhook', express.raw({ type: 'application/json' }), async (req, res) => {
   const sig = req.headers['stripe-signature'];
   let event;
@@ -388,18 +401,8 @@ app.post('/v1/stripe/webhook', express.raw({ type: 'application/json' }), async 
       const cleActivation = `${expiryDate}.${signature}`;
       console.log(`[WEBHOOK] Clé générée pour ${storeCode} (expire le ${expiryDate}) : ${cleActivation}`);
 
-      // Envoi du courriel au commerçant via Nodemailer
+      // Envoi du courriel au commerçant via Nodemailer (utilise maintenant le transporter global)
       if (customerEmail && process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
-        const transporter = nodemailer.createTransport({
-          host: process.env.SMTP_HOST,
-          port: Number(process.env.SMTP_PORT) || 465,
-          secure: (Number(process.env.SMTP_PORT) || 465) === 465,
-          auth: {
-            user: process.env.SMTP_USER,
-            pass: process.env.SMTP_PASS
-          }
-        });
-
         await transporter.sendMail({
           from: `"LintorPos" <${process.env.SMTP_USER}>`,
           to: customerEmail,
