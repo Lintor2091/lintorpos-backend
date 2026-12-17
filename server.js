@@ -837,6 +837,98 @@ app.get('/v1/licence/success', async (req, res) => {
         res.status(500).send('Erreur lors de la génération de la clé.');
     }
 });
+//************************************************************************
+// 14. Route d'administration pour générer et envoyer une clé manuellement
+// (comptant, virement Interac, chèque ou clé provisoire de 15 jours)
+//************************************************************************
+app.post('/v1/admin/licence/generate-manual', async (req, res) => {
+  try {
+    // 1. Vérifier la clé d'administration
+    const adminKey = req.headers['x-admin-key'];
+    if (!adminKey || adminKey !== process.env.ADMIN_API_KEY) {
+      return res.status(401).json({ error: 'Non autorisé : clé admin invalide.' });
+    }
+
+    // 2. Récupérer et valider les paramètres
+    const { storeCode, customerEmail, expiryDate, days } = req.body;
+    if (!storeCode || !customerEmail) {
+      return res.status(400).json({ error: 'storeCode et customerEmail sont requis.' });
+    }
+
+    const cleanStoreCode = storeCode.trim();
+    const cleanEmail = customerEmail.trim();
+
+    // 3. Calculer la date d'expiration (format YYYY-MM-DD)
+    let finalExpiry;
+    if (expiryDate) {
+      // Date exacte fournie (ex: "2027-01-01")
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(expiryDate.trim())) {
+        return res.status(400).json({ error: 'expiryDate doit être au format YYYY-MM-DD.' });
+      }
+      finalExpiry = expiryDate.trim();
+    } else if (days && Number.isInteger(Number(days)) && Number(days) > 0) {
+      // Nombre de jours (ex: 15 pour un chèque en attente)
+      const d = new Date();
+      d.setUTCDate(d.getUTCDate() + Number(days));
+      finalExpiry = d.toISOString().split('T')[0];
+    } else {
+      // Par défaut : +1 an
+      const d = new Date();
+      d.setUTCFullYear(d.getUTCFullYear() + 1);
+      finalExpiry = d.toISOString().split('T')[0];
+    }
+
+    // 4. Générer la clé HMAC-SHA256 alignée avec LintorPos (JavaFX)
+    const secret = process.env.LINTOR_LICENCE_HMAC_SECRET;
+    if (!secret) {
+      return res.status(500).json({ error: 'LINTOR_LICENCE_HMAC_SECRET manquant sur Render.' });
+    }
+
+    const data = `${cleanStoreCode}:${finalExpiry}`;
+    const signature = crypto
+      .createHmac('sha256', secret)
+      .update(data)
+      .digest('base64url');
+    const activationKey = `${finalExpiry}.${signature}`;
+
+    // 5. Envoyer le courriel avec ton transporter nodemailer existant
+    await transporter.sendMail({
+      from: `"LintorPos - Licences" <${process.env.SMTP_USER || 'lintorpos@gmail.com'}>`,
+      to: cleanEmail,
+      subject: `Votre clé d'activation LintorPos — ${cleanStoreCode}`,
+      text:
+        `Bonjour,\n\n` +
+        `Voici votre clé d'activation pour LintorPos (${cleanStoreCode}) :\n\n` +
+        `${activationKey}\n\n` +
+        `Date d'expiration : ${finalExpiry}\n\n` +
+        `Pour l'activer, ouvrez LintorPos, collez cette clé dans la fenêtre d'activation et validez.\n\n` +
+        `Merci,\nL'équipe System Lintor`,
+      html:
+        `<div style="font-family: Arial, sans-serif; line-height: 1.5; color: #222;">` +
+        `<h2>Votre clé d'activation LintorPos</h2>` +
+        `<p>Magasin : <strong>${cleanStoreCode}</strong></p>` +
+        `<p>Date d'expiration : <strong>${finalExpiry}</strong></p>` +
+        `<p style="padding: 12px; background: #f4f4f4; border-radius: 6px; font-family: monospace; font-size: 14px; word-break: break-all;">` +
+        `${activationKey}</p>` +
+        `<p>Pour l'activer, ouvrez <strong>LintorPos</strong>, collez cette clé dans la fenêtre d'activation et validez.</p>` +
+        `<p>Merci,<br>L'équipe System Lintor</p>` +
+        `</div>`
+    });
+
+    console.log(`[ADMIN] Clé générée et envoyée à ${cleanEmail} pour ${cleanStoreCode} (exp: ${finalExpiry})`);
+
+    return res.json({
+      success: true,
+      storeCode: cleanStoreCode,
+      customerEmail: cleanEmail,
+      expiryDate: finalExpiry,
+      activationKey
+    });
+  } catch (err) {
+    console.error('[ADMIN] Erreur generate-manual:', err);
+    return res.status(500).json({ error: err.message });
+  }
+});
 // -----------------------------------------------------------------------------
 // DÉMARRAGE DU SERVEUR
 // -----------------------------------------------------------------------------
