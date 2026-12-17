@@ -929,6 +929,7 @@ app.post('/v1/admin/licence/generate-manual', async (req, res) => {
     return res.status(500).json({ error: err.message });
   }
 });
+
 // -----------------------------------------------------------------------------
 // DÉMARRAGE DU SERVEUR
 // -----------------------------------------------------------------------------
